@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+"""Run afm-tests. The layout follows xfstests: tests/<subject>/<NNNN>.
+
+./check                 run every test of the group "auto"
+./check io              run one subject
+./check io/0001         run one test
+./check -g quick        run one group
+./check -l              list tests
+./check --replay RUN    check recorded sessions again, on any host
+"""
+
+import argparse
+import datetime
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+TESTS = os.path.join(ROOT, "tests")
+RESULTS = os.path.join(ROOT, "results")
+NOTRUN = 77
+
+
+def color(code, text):
+    return "\033[%sm%s\033[0m" % (code, text) if sys.stdout.isatty() else text
+
+
+def discover():
+    out = []
+    for subject in sorted(os.listdir(TESTS)):
+        d = os.path.join(TESTS, subject)
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if not re.fullmatch(r"\d{4}", name):
+                continue
+            path = os.path.join(d, name)
+            head = open(path).read(2000)
+            desc = re.search(r"^# desc: (.*)$", head, re.M)
+            groups = re.search(r"^# groups: (.*)$", head, re.M)
+            out.append(
+                {
+                    "id": "%s/%s" % (subject, name),
+                    "path": path,
+                    "desc": desc.group(1) if desc else "",
+                    "groups": groups.group(1).split() if groups else [],
+                }
+            )
+    return out
+
+
+def select(tests, args):
+    if args.tests:
+        want = []
+        for t in tests:
+            for pat in args.tests:
+                pat = pat.strip("/")
+                if t["id"] == pat or t["id"].startswith(pat + "/"):
+                    want.append(t)
+                    break
+        return want
+    group = args.group or "auto"
+    out = [t for t in tests if group in t["groups"]]
+    return [t for t in out if not set(t["groups"]) & set(args.exclude)]
+
+
+def keep_sudo(stop):
+    while not stop.wait(50):
+        subprocess.run(["sudo", "-n", "-v"], capture_output=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("tests", nargs="*")
+    ap.add_argument("-g", "--group")
+    ap.add_argument("-x", "--exclude", action="append", default=[])
+    ap.add_argument("-l", "--list", action="store_true")
+    ap.add_argument("--replay", help="results run directory to check again")
+    ap.add_argument("--no-sudo", action="store_true")
+    ap.add_argument("--plots", action="store_true", help="render graphs after")
+    ap.add_argument("--seed", type=int)
+    args = ap.parse_args()
+
+    tests = discover()
+    if args.list:
+        for t in tests:
+            print("%-13s %-28s %s" % (t["id"], " ".join(t["groups"]), t["desc"]))
+        return 0
+    todo = select(tests, args)
+    if not todo:
+        print("no tests selected")
+        return 1
+
+    replay = os.path.abspath(args.replay) if args.replay else None
+    mac = platform.system() == "Darwin"
+    stop = threading.Event()
+    need = any("trace" in t["groups"] for t in todo)
+    if mac and need and not replay and not args.no_sudo:
+        print("The file trace tests need sudo for fs_usage.")
+        if subprocess.run(["sudo", "-v"]).returncode == 0:
+            threading.Thread(target=keep_sudo, args=(stop,), daemon=True).start()
+
+    run_id = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    if replay:
+        run_id += "-replay"
+    run_dir = os.path.join(RESULTS, run_id)
+    os.makedirs(run_dir)
+    latest = os.path.join(RESULTS, "latest")
+    if os.path.islink(latest):
+        os.unlink(latest)
+    os.symlink(run_id, latest)
+    seed = args.seed if args.seed is not None else int(time.time())
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.path.join(ROOT, "lib")
+    env["AFM_SEED"] = str(seed)
+    summary = {"run": run_id, "seed": seed, "replay": replay, "tests": {}}
+    counts = {"pass": 0, "fail": 0, "notrun": 0}
+    for t in todo:
+        out_dir = os.path.join(run_dir, t["id"])
+        os.makedirs(out_dir)
+        env["AFM_RESULT_DIR"] = out_dir
+        if replay:
+            env["AFM_REPLAY_DIR"] = os.path.join(replay, t["id"])
+        sys.stdout.write("%-13s " % t["id"])
+        sys.stdout.flush()
+        t0 = time.time()
+        log = os.path.join(out_dir, "out.log")
+        with open(log, "w") as fh:
+            try:
+                rc = subprocess.run(
+                    [sys.executable, t["path"]],
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    timeout=1800,
+                ).returncode
+            except subprocess.TimeoutExpired:
+                rc = 124
+        dt = time.time() - t0
+        status = "pass" if rc == 0 else "notrun" if rc == NOTRUN else "fail"
+        counts[status] += 1
+        note = ""
+        lines = open(log).read().splitlines()
+        if status == "notrun" and lines:
+            note = lines[-1].replace("notrun: ", "")
+        if status == "fail":
+            bad = [l for l in lines if l.startswith("FAIL")]
+            note = bad[0][6:] if bad else (lines[-1] if lines else "")
+        paint = {"pass": "32", "fail": "31", "notrun": "33"}[status]
+        print("%s %5.1fs  %s" % (color(paint, "%-6s" % status), dt, note or t["desc"]))
+        summary["tests"][t["id"]] = {"status": status, "seconds": dt, "note": note}
+    stop.set()
+    json.dump(summary, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
+    print(
+        "\nRan %d tests: %d pass, %d fail, %d notrun. Results: results/%s"
+        % (len(todo), counts["pass"], counts["fail"], counts["notrun"], run_id)
+    )
+    if args.plots:
+        subprocess.run(
+            [sys.executable, os.path.join(ROOT, "plot", "render.py"), run_dir]
+        )
+    return 1 if counts["fail"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
