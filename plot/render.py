@@ -121,7 +121,8 @@ def fig_timeline(s, c):
         ax[1].text(xi, mi, " %d" % mi, ha="center", va="bottom", fontsize=8)
     ax[1].set_ylabel("experts missing\n(cache misses)")
     ax[1].set_title(
-        "A few are missing. The first pick, made from the prompt, misses most"
+        "Experts missing: %d at the prompt pick, %d at the repicks together"
+        % (m[0], sum(m[1:]))
     )
     ax[1].set_ylim(0, max(m + [1]) * 1.45)
     if reads:
