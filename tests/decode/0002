@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: decode rate in the 32 tokens after a pick with misses
+# groups: auto log
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.decode_session()
+iv = []
+for i in range(len(s.asks)):
+    iv += analyze.intervals(s.picks_of(i))
+miss = [32 / x["dt"] for x in iv if x["misses"]]
+hit = [32 / x["dt"] for x in iv if not x["misses"]]
+t.metric("intervals", [len(miss), len(hit)])
+if len(miss) < 3 or len(hit) < 3:
+    t.notrun("fewer than 3 intervals in one of the two groups")
+a, b = analyze.median(miss), analyze.median(hit)
+t.metric("tokens_per_s_after_miss_pick", a)
+t.metric("tokens_per_s_after_hit_pick", b)
+t.metric("rate_ratio", a / b)
+t.metric("misses_and_seconds", [[x["misses"], x["dt"]] for x in iv])
+t.check(a / b > 0.90, "decode after a miss pick keeps 90%% of the rate: %.3f" % (a / b))
+t.done()

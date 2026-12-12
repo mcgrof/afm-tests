@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: read geometry: one size, 32 KiB aligned, distinct, scattered
+# groups: auto trace storage
+import collections
+
+from afm.testlib import Test
+
+UNIT = 32 * 1024
+t = Test()
+s = t.storage_session()
+size = s.d.get("expert_file_size")
+sizes = collections.Counter(r["size"] for r in s.reads)
+offs = [r["off"] for r in s.reads]
+t.metric("read_sizes", {hex(k): v for k, v in sizes.items()})
+t.check(list(sizes) == [0x48000], "every expert read is 288 KiB")
+t.check(all(o % UNIT == 0 for o in offs), "every offset is a multiple of 32 KiB")
+t.metric("offsets_4k_aligned", sum(o % 4096 == 0 for o in offs))
+t.metric("offsets_16k_aligned", sum(o % 16384 == 0 for o in offs))
+t.metric("offsets_288k_aligned", sum(o % 0x48000 == 0 for o in offs))
+t.check(len(set(offs)) == len(offs), "no offset is read twice")
+ends = set(o + 0x48000 for o in offs)
+adj = sum(1 for o in offs if o in ends)
+t.metric("adjacent_reads", adj)
+t.check(adj <= len(offs) * 0.05, "reads are scattered: %d adjacent" % adj)
+srt = sorted(offs)
+over = sum(1 for a, b in zip(srt, srt[1:]) if b - a < 0x48000)
+t.check(over == 0, "no two reads overlap")
+t.metric("offsets_above_4GiB", sum(o >= 1 << 32 for o in offs))
+t.metric("offset_range", [min(offs), max(offs)])
+t.metric("expert_file_size", size)
+if size:
+    t.check(size % UNIT == 0, "the file size is a multiple of 32 KiB")
+    t.check(max(offs) + 0x48000 <= size, "every read is inside the file")
+    t.metric("units_in_file", size // UNIT)
+t.done()

@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: a warm request reads only the expert file from the model assets
+# groups: auto trace storage
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+other = s.d.get("other_asset_bytes", {})
+t.metric("other_asset_megabytes", {k: v / 1e6 for k, v in other.items()})
+t.metric("operation_counts", s.d.get("ops", {}))
+t.metric("unparsed_trace_lines", s.d.get("unparsed_lines"))
+expert = sum(r["size"] for r in s.reads)
+t.check(
+    sum(other.values()) <= expert,
+    "other model files give fewer bytes than the expert file",
+)
+rep = [i for i, a in enumerate(s.asks) if a["tag"] == "repeat"]
+t.check(all(s.misses(i) == 0 for i in rep), "repeated requests have 0 misses")
+lo = min(s.asks[i]["start"] for i in rep)
+late = [r for r in s.reads if r["t"] > lo]
+t.check(not late, "repeated requests read 0 bytes of the expert file")
+t.done()

@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: greedy decode repeats: same text, same picks, same lookups
+# groups: auto quick log
+from afm import prompts
+from afm.testlib import Test
+
+t = Test()
+st = {"prompt": prompts.REPEAT, "max_tokens": 200}
+s = t.record([st, st, st])
+h = [a["sha256"] for a in s.asks]
+t.check(len(set(h)) == 1, "three greedy runs give the same text hash")
+pos = [[p["pos"] for p in s.picks_of(i)] for i in range(3)]
+t.check(pos[0] == pos[1] == pos[2], "the pick positions repeat")
+look = [[p["hits"] + p["misses"] for p in s.picks_of(i)] for i in (1, 2)]
+t.check(look[0] == look[1], "lookups per pick repeat on a warm cache")
+t.metric("lookups_per_pick", look[0])
+t.done()

@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: I/O budget: bytes per token, burst rate against average rate
+# groups: auto trace storage
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+new = [i for i, a in enumerate(s.asks) if a["tag"] == "new"]
+toks = sum(s.tokens(i) for i in new)
+secs = sum(s.asks[i]["seconds"] for i in new)
+total = sum(r["size"] for r in s.reads)
+per, _ = analyze.join_reads(s.picks, s.reads)
+bursts = []
+for p, rs in zip(s.picks, per):
+    if not rs:
+        continue
+    t0 = min(r["t"] - r["dur"] for r in rs)
+    t1 = max(r["t"] for r in rs)
+    n = len(rs) * 0x48000
+    bursts.append(
+        {
+            "reads": len(rs),
+            "ms": (t1 - t0) * 1e3,
+            "MB_per_s": n / 1e6 / max(t1 - t0, 1e-6),
+        }
+    )
+t.metric("bursts", bursts)
+t.metric("bytes_per_token_new_topic", total / max(toks, 1))
+t.metric("average_MB_per_s", total / 1e6 / secs)
+peak = max(b["MB_per_s"] for b in bursts)
+t.metric("peak_burst_MB_per_s", peak)
+busy = sum(b["ms"] for b in bursts) / 1e3
+t.metric("share_of_time_with_reads_in_flight", busy / secs)
+t.metric("largest_burst_reads", max(b["reads"] for b in bursts))
+t.check(
+    busy / secs < 0.10,
+    "reads are in flight under 10%% of the time: %.2f%%" % (100 * busy / secs),
+)
+t.check(peak > 5 * total / 1e6 / secs, "the load is bursts, not a stream")
+t.done()

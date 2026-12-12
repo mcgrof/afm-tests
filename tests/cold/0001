@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: first request after a provider restart (needs AFM_ALLOW_RESTART=1)
+# groups: dangerous trace cold
+import os
+import subprocess
+import time
+
+from afm import capture, prompts
+from afm.testlib import Test
+
+t = Test()
+if not t.replay:
+    if os.environ.get("AFM_ALLOW_RESTART") != "1":
+        t.notrun("stops the model provider; set AFM_ALLOW_RESTART=1 to allow")
+    t.require_trace()
+    subprocess.run(["sudo", "-n", "killall", capture.PROVIDER])
+    time.sleep(3)
+st = {"prompt": prompts.REPEAT, "max_tokens": 200}
+s = t.record([dict(st, tag="cold"), dict(st, tag="warm")], trace=True)
+t.metric("seconds", [a["seconds"] for a in s.asks])
+t.metric("misses", [s.misses(0), s.misses(1)])
+t.metric("megabytes_read_cold", sum(r["size"] for r in s.reads) / 1e6)
+t.metric(
+    "other_asset_megabytes",
+    {k: v / 1e6 for k, v in s.d.get("other_asset_bytes", {}).items()},
+)
+t.check(s.misses(0) > s.misses(1), "the cold request has more misses")
+t.check(s.misses(1) == 0, "the second request has 0 misses")
+t.done()

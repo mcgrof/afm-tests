@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: share of the expert file that six new topics page in
+# groups: auto trace storage
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+size = s.d.get("expert_file_size")
+if not size:
+    t.notrun("expert file size is not known")
+got = len(set(r["off"] for r in s.reads)) * 0x48000
+t.metric("bytes_paged_in", got)
+t.metric("share_of_file", got / size)
+t.metric("experts_in_file_if_all_288k", size // 0x48000)
+new = [i for i, a in enumerate(s.asks) if a["tag"] == "new"]
+per = [s.misses(i) * 0x48000 / 1e6 for i in new]
+t.metric("megabytes_per_new_topic", per)
+t.check(
+    got / size < 0.05,
+    "six topics page in under 5%% of the file: %.3f%%" % (100 * got / size),
+)
+t.done()

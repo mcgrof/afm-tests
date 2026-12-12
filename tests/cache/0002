@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: working set growth over ten unrelated topics, then a second pass
+# groups: auto log
+from afm import prompts
+from afm.testlib import Test
+
+N = 10
+t = Test()
+ps = prompts.fresh(N, t.seed, prompts.SLICE_SET)
+steps = [{"prompt": p, "max_tokens": 200, "tag": "pass1"} for p in ps]
+steps += [{"prompt": p, "max_tokens": 200, "tag": "pass2"} for p in ps]
+s = t.record(steps)
+m = [s.misses(i) for i in range(2 * N)]
+h = [s.hits(i) for i in range(2 * N)]
+first = [s.picks_of(i)[0]["misses"] for i in range(2 * N)]
+t.metric("misses_per_request", m)
+t.metric("hits_per_request", h)
+t.metric("misses_at_prompt_pick", first)
+t.metric("purges", sum(p["purges"] for p in s.picks))
+t.metric("experts_loaded_pass1", sum(m[:N]))
+t.metric("megabytes_loaded_pass1", sum(m[:N]) * 0x48000 / 1e6)
+ratio = sum(h[:N]) / max(1, sum(h[:N]) + sum(m[:N]))
+t.metric("hit_ratio_pass1", ratio)
+t.check(s.complete(), "every pick has cache counts")
+if sum(p["purges"] for p in s.picks) == 0:
+    t.check(sum(m[N:]) == 0, "second pass has 0 misses when nothing was purged")
+else:
+    t.check(sum(m[N:]) <= sum(m[:N]), "second pass misses no more than the first")
+t.check(ratio > 0.5, "most lookups hit even on new topics: %.3f" % ratio)
+t.done()

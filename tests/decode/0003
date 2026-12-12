@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: time added by expert loads as a share of generation time
+# groups: auto log
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.decode_session()
+rp = [p for p in s.picks if p["t_end"]]
+base = [p["t_end"] - p["t"] for p in rp if not p["misses"] and not p["prompt_pick"]]
+if len(base) < 3:
+    t.notrun("fewer than 3 repicks without misses")
+b = analyze.median(base)
+new = [i for i, a in enumerate(s.asks) if a["tag"] == "new"]
+added = 0.0
+for i in new:
+    for p in s.picks_of(i):
+        if p["misses"] and p["t_end"] and not p["prompt_pick"]:
+            added += max(0.0, p["t_end"] - p["t"] - b)
+secs = sum(s.asks[i]["seconds"] for i in new)
+t.metric("added_seconds", added)
+t.metric("generation_seconds", secs)
+t.metric("added_share", added / secs)
+first = [s.picks_of(i)[0] for i in range(len(s.asks))]
+t.metric(
+    "prompt_pick_ms",
+    [[p["misses"], (p["t_end"] - p["t"]) * 1e3] for p in first if p["t_end"]],
+)
+t.check(
+    added / secs < 0.05,
+    "loads add under 5%% to new-topic requests: %.2f%%" % (100 * added / secs),
+)
+t.done()

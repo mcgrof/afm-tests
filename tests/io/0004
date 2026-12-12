@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: expert paging is read-only: no writes to the model files
+# groups: auto trace storage
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+w = s.d.get("writes", [])
+asset = [x for x in w if x["asset"]]
+t.metric("write_calls_by_provider", len(w))
+t.metric("bytes_written_by_provider", sum(x["size"] or 0 for x in w))
+t.metric("bytes_read_from_expert_file", sum(r["size"] for r in s.reads))
+t.check(not asset, "no write to a model asset file")
+dev_w = [x for x in w if x["op"].startswith("Wr")]
+t.metric("device_writes", len(dev_w))
+t.check(sum(x["size"] or 0 for x in dev_w) < 1 << 20, "under 1 MiB of device writes")
+t.done()

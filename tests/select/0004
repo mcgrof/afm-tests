@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: time between repicks and the decode rate it implies
+# groups: auto quick log
+from afm import analyze, prompts
+from afm.testlib import Test
+
+t = Test()
+s = t.record([{"prompt": prompts.LONG, "max_tokens": 500}])
+iv = [x["dt"] for x in analyze.intervals(s.picks_of(0))]
+if len(iv) < 5:
+    t.notrun("fewer than 5 repick intervals")
+med = analyze.median(iv)
+t.metric(
+    "interval_s", {"p10": analyze.pct(iv, 10), "p50": med, "p90": analyze.pct(iv, 90)}
+)
+t.metric("tokens_per_second", 32 / med)
+t.check(5 < 32 / med < 500, "decode rate is plausible: %.1f tokens/s" % (32 / med))
+spread = analyze.pct(iv, 90) / analyze.pct(iv, 10)
+t.check(spread < 2.0, "repick intervals are regular: p90/p10 = %.2f" % spread)
+t.done()

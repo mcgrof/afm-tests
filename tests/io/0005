@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: read latency distribution, and latency against reads in flight
+# groups: auto trace storage
+import collections
+
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+d = [r["dur"] * 1e3 for r in s.reads]
+q = analyze.in_flight(s.reads)
+st = {
+    k: analyze.pct(d, v)
+    for k, v in (("p50", 50), ("p90", 90), ("p99", 99), ("max", 100))
+}
+t.metric("read_ms", st)
+if s.dev:
+    dd = [x["dur"] * 1e3 for x in s.dev]
+    t.metric("device_ms", {"p50": analyze.median(dd), "p99": analyze.pct(dd, 99)})
+by = collections.defaultdict(list)
+for dur, depth in zip(d, q):
+    by[depth].append(dur)
+t.metric("in_flight_max", max(q))
+t.metric(
+    "median_ms_by_in_flight", {str(k): analyze.median(v) for k, v in sorted(by.items())}
+)
+t.check(len(d) >= 10, "at least 10 reads to describe: %d" % len(d))
+t.check(st["max"] < 50, "no read takes 50 ms: worst %.2f ms" % st["max"])
+t.check(st["p50"] < 10, "median read under 10 ms: %.2f ms" % st["p50"])
+rate = 0x48000 / 1e6 / (analyze.median(d) / 1e3)
+t.metric("single_read_MB_per_s", rate)
+t.done()

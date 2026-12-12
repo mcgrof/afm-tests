@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: a request from the public API reaches the expert selector
+# groups: auto quick log
+from afm import prompts
+from afm.testlib import Test
+
+t = Test()
+s = t.record([{"prompt": prompts.SHORT, "max_tokens": 40}])
+p = s.picks_of(0)
+t.check(len(p) >= 1, "the provider logs an expert pick for the request")
+t.check(s.complete(), "each pick has a cache work loop line")
+if p:
+    t.metric("lookups_at_prompt_pick", (p[0]["hits"] or 0) + (p[0]["misses"] or 0))
+t.done()

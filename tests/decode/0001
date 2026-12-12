@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: duration of a pick with misses against a pick without
+# groups: auto log
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.decode_session()
+rp = [p for p in s.picks if not p["prompt_pick"] and p["t_end"]]
+miss = [(p["t_end"] - p["t"]) * 1e3 for p in rp if p["misses"]]
+hit = [(p["t_end"] - p["t"]) * 1e3 for p in rp if not p["misses"]]
+t.metric("repicks_with_misses", len(miss))
+t.metric("repicks_without_misses", len(hit))
+if len(miss) < 3 or len(hit) < 3:
+    t.notrun("fewer than 3 repicks in one of the two groups")
+a, b = analyze.median(miss), analyze.median(hit)
+t.metric(
+    "pick_ms_with_misses", {"p50": a, "p90": analyze.pct(miss, 90), "max": max(miss)}
+)
+t.metric(
+    "pick_ms_without_misses", {"p50": b, "p90": analyze.pct(hit, 90), "max": max(hit)}
+)
+iv = analyze.median([x["dt"] for x in analyze.intervals(s.picks)]) * 1e3
+t.metric("interval_ms", iv)
+t.metric("pick_share_of_interval", {"with": a / iv, "without": b / iv})
+t.check(max(miss) < iv, "a pick with misses ends before the next pick")
+t.check(
+    a / iv < 0.10,
+    "a pick with misses takes under 10%% of 32 tokens: %.1f%%" % (100 * a / iv),
+)
+t.done()

@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: a longer prompt moves the prompt pick to a later position
+# groups: auto quick log
+from afm.testlib import Test
+
+t = Test()
+base = "List two facts about the moon."
+pad = " Keep the answer short. Use plain words. Do not use a list." * 6
+s = t.record(
+    [
+        {"prompt": base, "max_tokens": 30, "tag": "short"},
+        {"prompt": base + pad, "max_tokens": 30, "tag": "long"},
+    ]
+)
+a, b = s.picks_of(0), s.picks_of(1)
+t.check(bool(a) and bool(b), "both requests log a prompt pick")
+if a and b:
+    t.check(b[0]["pos"] > a[0]["pos"], "the long prompt picks at a later position")
+    t.metric("positions", [a[0]["pos"], b[0]["pos"]])
+    t.metric("lookups", [a[0]["hits"] + a[0]["misses"], b[0]["hits"] + b[0]["misses"]])
+t.done()

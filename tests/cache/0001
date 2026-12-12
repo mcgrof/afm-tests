@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: a repeated request finds every expert in memory
+# groups: auto quick log
+from afm import prompts
+from afm.testlib import Test
+
+t = Test()
+st = {"prompt": prompts.fresh(1, t.seed, prompts.SLICE_REPEAT)[0], "max_tokens": 250}
+s = t.record([dict(st, tag="first"), dict(st, tag="repeat")])
+m = [s.misses(0), s.misses(1)]
+t.metric("misses", m)
+t.metric("hits", [s.hits(0), s.hits(1)])
+t.check(s.asks[0]["sha256"] == s.asks[1]["sha256"], "greedy text repeats")
+t.check(m[1] == 0, "the repeat has 0 misses (first run had %d)" % m[0])
+t.check(all(p["purges"] == 0 for p in s.picks), "no purges")
+t.done()

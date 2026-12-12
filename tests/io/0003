@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: each read goes to the drive as one command of the same size
+# groups: auto trace storage
+import collections
+
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+if not s.dev:
+    t.notrun("the trace has no device read lines")
+kinds = collections.Counter(d["op"] for d in s.dev)
+t.metric("device_read_kinds", dict(kinds))
+sizes = collections.Counter(d.get("size") for d in s.dev)
+t.metric("device_read_sizes", {hex(k or 0): v for k, v in sizes.items()})
+pairs = analyze.pair_device(s.reads, s.dev)
+t.metric("paired", [len(pairs), len(s.reads), len(s.dev)])
+t.check(len(s.dev) == len(s.reads), "one device read per expert read")
+t.check(list(sizes) == [0x48000], "the device read is not split or merged")
+t.check(len(pairs) == len(s.reads), "each read pairs with a device read")
+t.check(not any(k.startswith("PgIn") for k in kinds), "no page-in of the file")
+over = [r["dur"] - d["dur"] for r, d in pairs]
+if over:
+    t.metric(
+        "call_minus_device_ms",
+        {"p50": analyze.median(over) * 1e3, "p90": analyze.pct(over, 90) * 1e3},
+    )
+    t.check(analyze.median(over) < 0.001, "software adds under 1 ms above the device")
+t.done()

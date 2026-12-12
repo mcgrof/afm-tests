@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: parsers read the log and trace line formats
+# groups: auto quick selftest
+from afm import analyze, parse
+from afm.testlib import Test
+
+t = Test()
+LOG = """\
+2026-12-12 04:55:13.831 Df P[1:2] [c:device] Picking IFP experts at position=60 isPromptPick=true
+2026-12-12 04:55:13.850 Df P[1:3] [c.CacheExpert:default] Work loop execution ended (hits: 1001, misses: 11, purges: 0)
+2026-12-12 04:55:13.961 Df P[1:2] [c:device] Repicking experts at position 64
+2026-12-12 04:55:13.961 Df P[1:2] [c:device] Picking IFP experts at position=64 isPromptPick=false
+2026-12-12 04:55:13.972 Df P[1:3] [c.CacheExpert:default] Work loop execution ended (hits: 40, misses: 4, purges: 0)
+"""
+ev = [e for e in map(parse.parse_log_line, LOG.splitlines()) if e]
+picks, orphans = parse.build_picks(ev)
+t.check(len(picks) == 2 and orphans == 0, "two picks, each with its work loop")
+t.check(picks[0]["prompt_pick"] and picks[0]["pos"] == 60, "prompt pick at 60")
+t.check(picks[0]["misses"] == 11 and picks[1]["hits"] == 40, "cache counts")
+t.check(abs(picks[0]["t_end"] - picks[0]["t"] - 0.019) < 1e-6, "pick window")
+
+day = picks[0]["t"]
+TR = [
+    "04:55:13.843840  pread             F=3    B=0x48000    O=0x048000764b0000"
+    + " " * 90
+    + "0.002595   TGOnDeviceInfere.12345",
+    "04:55:13.843626    RdData[ANT1]    D=0x00a5017f  B=0x48000  /dev/disk3s5  "
+    "_UAF_FM_GenerativeModels/purpose_auto/ab.asset/.AssetData/"
+    "model.odixpackage/ifp/ifp_rasterized_weights.bin    0.002305",
+    "04:55:13.302825  pread             F=9    B=0x10       O=0x10004fffc0"
+    + " " * 90
+    + "0.000002",
+]
+r = [parse.parse_trace_line(l, day) for l in TR]
+t.check(all(r), "three trace lines parse")
+t.check(r[0]["size"] == 0x48000 and r[0]["off"] == 0x764B0000, "read offset")
+t.check(r[2]["off"] == 0x4FFFC0 and r[2]["size"] == 16, "small read offset")
+t.check(r[1]["op"] == "RdData[ANT1]" and r[1]["lba"] == 0xA5017F, "device read")
+t.check(r[1]["asset"].endswith(parse.EXPERT_FILE), "asset path kept")
+per, outside = analyze.join_reads(picks, [r[0]])
+t.check(len(per[0]) == 1 and not outside, "read joins the prompt pick")
+t.check(len(analyze.pair_device([r[0]], [r[1]])) == 1, "device read pairs")
+t.check(analyze.pct([1, 2, 3, 4, 5], 50) == 3, "median")
+t.done()

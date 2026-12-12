@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# desc: one cache miss is one 288 KiB read; no reads outside a pick
+# groups: auto trace storage
+from afm import analyze
+from afm.testlib import Test
+
+t = Test()
+s = t.storage_session()
+per, outside = analyze.join_reads(s.picks, s.reads)
+rows = [[p["pos"], p["misses"], len(r)] for p, r in zip(s.picks, per)]
+bad = [r for r in rows if r[1] != r[2]]
+t.metric("misses_and_reads_per_pick", rows)
+t.metric("reads", len(s.reads))
+t.metric("misses", sum(p["misses"] or 0 for p in s.picks))
+t.check(s.complete(), "every pick has cache counts")
+t.check(not bad, "reads equal misses in each of %d picks" % len(rows))
+t.check(not outside, "no expert read outside a pick: %d" % len(outside))
+t.check(len(s.reads) == sum(r[1] or 0 for r in rows), "totals agree")
+t.done()
