@@ -482,7 +482,7 @@ def fig_budget(s, c):
             bursts.append(
                 (len(rs), (t1 - t0) * 1e3, len(rs) * READ / 1e6 / max(t1 - t0, 1e-6))
             )
-    new = [i for i, a in enumerate(s["asks"]) if a.get("tag") == "new"]
+    new = [i for i, a in enumerate(s["asks"]) if a.get("tag") in ("new", "cold")]
     secs = sum(s["asks"][i]["seconds"] for i in new)
     avg = sum(r["size"] for r in s["reads"]) / 1e6 / secs
     fig, ax = plt.subplots(1, 2, figsize=(10, 4.6))
@@ -500,7 +500,7 @@ def fig_budget(s, c):
     ax[0].set_xlim(0, None)
     ax[0].set_title("A burst ends in milliseconds")
     rates = sorted(b[2] for b in bursts)
-    names = ["average over\nnew-topic requests", "median burst", "fastest burst"]
+    names = ["average over\nrequests with reads", "median burst", "fastest burst"]
     vals = [avg, analyze.median(rates), rates[-1]]
     ax[1].barh(names, vals, color=[c["hit"], c["miss"], c["miss"]], height=0.55)
     for k, v in enumerate(vals):
@@ -518,7 +518,7 @@ def fig_budget(s, c):
         fig,
         c,
         "The load on the drive",
-        "Reads are in flight for %.2f%% of the generation time of new-topic requests."
+        "Reads are in flight for %.2f%% of the generation time of the requests with reads."
         % (100 * busy),
         s,
     )
