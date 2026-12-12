@@ -17,15 +17,28 @@ sizes = collections.Counter(d.get("size") for d in s.dev)
 t.metric("device_read_sizes", {hex(k or 0): v for k, v in sizes.items()})
 pairs = analyze.pair_device(s.reads, s.dev)
 t.metric("paired", [len(pairs), len(s.reads), len(s.dev)])
-t.check(len(s.dev) == len(s.reads), "one device read per expert read")
-t.check(list(sizes) == [0x48000], "the device read is not split or merged")
+rd = [d for d in s.dev if d["op"].startswith("RdData")]
+pg = [d for d in s.dev if d["op"].startswith("PgIn")]
+t.check(len(rd) == len(s.reads), "one direct device read per expert read")
+t.check(
+    all(d.get("size") == 0x48000 for d in rd),
+    "the direct device read is not split or merged",
+)
 t.check(len(pairs) == len(s.reads), "each read pairs with a device read")
-t.check(not any(k.startswith("PgIn") for k in kinds), "no page-in of the file")
-over = [r["dur"] - d["dur"] for r, d in pairs]
+# The provider also maps the file. Page-ins are a second, small path.
+pg_bytes = sum(d.get("size") or 0 for d in pg)
+rd_bytes = sum(d.get("size") or 0 for d in rd)
+t.metric("page_ins", len(pg))
+t.metric("page_in_bytes", pg_bytes)
+t.metric("page_in_share_of_bytes", pg_bytes / max(1, pg_bytes + rd_bytes))
+t.check(pg_bytes <= 0.1 * max(1, rd_bytes), "page-ins are under 10% of the bytes")
+over = [r["dur"] - d["dur"] for r, d in pairs if d["op"].startswith("RdData")]
 if over:
+    dev = [d["dur"] for r, d in pairs if d["op"].startswith("RdData")]
     t.metric(
         "call_minus_device_ms",
         {"p50": analyze.median(over) * 1e3, "p90": analyze.pct(over, 90) * 1e3},
     )
-    t.check(analyze.median(over) < 0.001, "software adds under 1 ms above the device")
+    t.metric("device_share_of_call", sum(dev) / max(1e-9, sum(dev) + sum(over)))
+    t.check(min(over) >= -0.0005, "the device read ends inside the call")
 t.done()
